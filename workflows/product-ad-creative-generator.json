@@ -1,0 +1,268 @@
+{
+  "name": "Product Ad Creative Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-ads",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "3c7d2ac1-18c0-44c0-823f-d1103abd85e5",
+      "name": "Webhook: Generate Ads",
+      "type": "n8n-nodes-base.webhook",
+      "position": [
+        -240,
+        304
+      ],
+      "webhookId": "generate-ads",
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "url": "https://api.airtable.com/v0/appKSHTUAACFM35cR/tblVYNI3w2OKR0cmA",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_AIRTABLE_TOKEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "77b2e2bd-cb34-472a-accd-82aeb9943bb6",
+      "name": "Get Products from Airtable",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        -16,
+        304
+      ],
+      "typeVersion": 4
+    },
+    {
+      "parameters": {
+        "jsCode": "const records = $input.first().json.records;\nconst products = records\n  .filter(r => r.fields['Product Name'] && r.fields['Product Name'].trim() !== '')\n  .map(r => ({\n    id: r.id,\n    name: r.fields['Product Name'] || '',\n    description: r.fields['Description'] || '',\n    audience: r.fields['Target Audience'] || ''\n  }));\n\nreturn products.map(p => ({ json: p }));"
+      },
+      "id": "5f14e449-71f2-453f-96b7-01778f34ac13",
+      "name": "Split into Products",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        208,
+        304
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: 'You are a Facebook ads copywriter for ecommerce products. Generate exactly 3 short, high-converting Facebook ad copies for this product. Each ad copy should be 2-3 sentences max, include a hook and call to action. Format your response as JSON with keys ad_copy_1, ad_copy_2, ad_copy_3. Only output valid JSON, no markdown.\\n\\nProduct: ' + $json.name + '\\nDescription: ' + $json.description + '\\nTarget Audience: ' + $json.audience }] }], generationConfig: { temperature: 0.9, maxOutputTokens: 1024 } }) }}",
+        "options": {}
+      },
+      "id": "1d621fe5-e927-401a-9df2-ec7796a5a2db",
+      "name": "Gemini: Generate Ad Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        432,
+        304
+      ],
+      "typeVersion": 4
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst product = $('Split into Products').first().json;\n\nlet text = response.candidates[0].content.parts[0].text;\n// Clean markdown fences if present\ntext = text.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n\nlet adData;\ntry {\n  adData = JSON.parse(text);\n} catch(e) {\n  adData = { ad_copy_1: text, ad_copy_2: '', ad_copy_3: '' };\n}\n\nreturn [{\n  json: {\n    ...product,\n    ad_copy_1: adData.ad_copy_1 || '',\n    ad_copy_2: adData.ad_copy_2 || '',\n    ad_copy_3: adData.ad_copy_3 || ''\n  }\n}];"
+      },
+      "id": "6d8a28be-885f-45c6-888f-8450c309beb9",
+      "name": "Parse Ad Copy Response",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        656,
+        304
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: 'You are an expert at writing image generation prompts for ecommerce product advertising. Create ONE detailed image generation prompt for a Facebook ad image for this product. The prompt should describe a professional product photo with lifestyle context, good lighting, and clean background suitable for a Facebook ad. Output only the prompt text, nothing else.\\n\\nProduct: ' + $json.name + '\\nDescription: ' + $json.description + '\\nTarget Audience: ' + $json.audience }] }], generationConfig: { temperature: 0.8, maxOutputTokens: 512 } }) }}",
+        "options": {}
+      },
+      "id": "ea1111a5-2c7b-429a-9601-89fddd7444f5",
+      "name": "Gemini: Generate Image Prompt",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1104,
+        304
+      ],
+      "typeVersion": 4
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst product = $('Parse Ad Copy Response').first().json;\n\nconst imagePrompt = response.candidates[0].content.parts[0].text.trim();\nconst today = new Date().toISOString().split('T')[0];\n\nreturn [{\n  json: {\n    ...product,\n    image_prompt: imagePrompt,\n    generated_date: today\n  }\n}];"
+      },
+      "id": "f9c60c5f-afab-4877-a419-bc6df779dd65",
+      "name": "Parse Image Prompt",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        1328,
+        304
+      ],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.airtable.com/v0/appKSHTUAACFM35cR/tblVYNI3w2OKR0cmA/' + $json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_AIRTABLE_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ fields: { 'Ad Copy 1': $json.ad_copy_1, 'Ad Copy 2': $json.ad_copy_2, 'Ad Copy 3': $json.ad_copy_3, 'Image Prompt': $json.image_prompt, 'Generated Date': $json.generated_date } }) }}",
+        "options": {}
+      },
+      "id": "ab758968-7f26-4e90-9b73-3d0f4a9b85d6",
+      "name": "Update Airtable with Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        1552,
+        304
+      ],
+      "typeVersion": 4
+    },
+    {
+      "parameters": {
+        "amount": 15
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        304
+      ],
+      "id": "80fa5b83-70e4-4462-8675-38c0dbe902c4",
+      "name": "Wait",
+      "webhookId": "38df1ba9-30ac-4e4e-83e3-ba5066e03c8b"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook: Generate Ads": {
+      "main": [
+        [
+          {
+            "node": "Get Products from Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Products from Airtable": {
+      "main": [
+        [
+          {
+            "node": "Split into Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into Products": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Generate Ad Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Generate Ad Copy": {
+      "main": [
+        [
+          {
+            "node": "Parse Ad Copy Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Ad Copy Response": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini: Generate Image Prompt": {
+      "main": [
+        [
+          {
+            "node": "Parse Image Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Image Prompt": {
+      "main": [
+        [
+          {
+            "node": "Update Airtable with Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Gemini: Generate Image Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "cd89bf82-0c08-4b56-acef-08adb95df6e8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e260aa82b7e187ca68efa4dd0e0d974738c493f446088804fe1b7165276a13d8"
+  },
+  "id": "g347wJyPHgBZFXua",
+  "tags": []
+}
